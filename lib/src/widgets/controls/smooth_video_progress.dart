@@ -31,7 +31,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
 /// A widget that provides a method of building widgets using an interpolated
-/// position value for [BccmPlayerController].
+/// position value for [BccmPlayerController], but only animates when playing.
+/// If not playing, the seeker does not move.
 class SmoothVideoProgress extends HookWidget {
   const SmoothVideoProgress({
     super.key,
@@ -43,13 +44,8 @@ class SmoothVideoProgress extends HookWidget {
   /// The [VideoPlayerController] to build a progress widget for.
   final BccmPlayerController controller;
 
-  /// The builder function.
-  ///
-  /// [progress] holds the interpolated current progress of the video. Use
-  /// [duration] (the total duration of the video) to calculate a relative value
-  /// for a slider for example for convenience.
-  /// [child] holds the widget you passed into the constructor of this widget.
-  /// Use that to optimize rebuilds.
+  /// [progress] = interpolated current progress (or exact position when not playing)
+  /// [duration] = total duration
   final Widget Function(BuildContext context, Duration progress, Duration duration, Widget? child) builder;
 
   /// An optional child that will be passed to the [builder] function and helps
@@ -59,51 +55,118 @@ class SmoothVideoProgress extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final value = useValueListenable(controller);
+
+    // Raw values from the player
     final position = Duration(milliseconds: value.playbackPositionMs ?? 0);
-    final duration = Duration(milliseconds: (value.currentMediaItem?.metadata?.durationMs ?? 0).round());
+    final rawDurationMs = (value.currentMediaItem?.metadata?.durationMs ?? 0).round();
+    final duration = Duration(milliseconds: rawDurationMs);
 
-    final animationController = useAnimationController(duration: duration, keys: [duration]);
+    // Safety: avoid division by zero
+    final durationMs = duration.inMilliseconds;
+    final hasDuration = durationMs > 0;
 
-    final targetRelativePosition = position.inMilliseconds / duration.inMilliseconds;
+    // Check if player is currently playing
+    final isPlaying = value.playbackState == PlaybackState.playing;
 
-    final currentPosition = Duration(milliseconds: (animationController.value * duration.inMilliseconds).round());
+    // Track if we've ever started playing to prevent initial animation
+    final hasEverPlayed = useRef<bool>(false);
+    
+    // Store the position when playback stops
+    final frozenPosition = useRef<Duration>(Duration.zero);
+    
+    // Update hasEverPlayed when we start playing
+    if (isPlaying) {
+      hasEverPlayed.value = true;
+    }
+    
+    // Update frozen position when not playing
+    if (!isPlaying) {
+      frozenPosition.value = position;
+    }
 
-    final offset = position - currentPosition;
+    // Animation controller for smooth progress when playing
+    final animationController = useAnimationController(
+      duration: hasDuration ? duration : const Duration(milliseconds: 1),
+      keys: [durationMs], // reset when duration changes
+    );
 
-    useValueChanged(
-      position,
-      (_, __) {
-        final correct = value.playbackState == PlaybackState.playing && offset.inMilliseconds > -500 && offset.inMilliseconds < -50;
+    // Initialize animation controller to 0 and stop it
+    useEffect(() {
+      animationController.stop();
+      animationController.value = 0.0;
+      return null;
+    }, []);
+
+    // Compute target relative position safely
+    final targetRelativePosition = hasDuration ? (position.inMilliseconds / durationMs).clamp(0.0, 1.0) : 0.0;
+
+    // When the position changes
+    useValueChanged(position, (_, __) {
+      if (!hasDuration) {
+        animationController.stop();
+        animationController.value = 0.0;
+        return true;
+      }
+
+      // Only animate if we're playing AND we've ever played before (prevents initial animation)
+      if (isPlaying && hasEverPlayed.value) {
+        // Only animate when playing
+        final currentAnimatedPositionMs = (animationController.value * durationMs).round();
+        final currentAnimatedPosition = Duration(milliseconds: currentAnimatedPositionMs);
+        final offset = position - currentAnimatedPosition;
+
+        // Gentle correction while playing
+        final withinCorrectionWindow = offset.inMilliseconds > -500 && offset.inMilliseconds < -50;
         final correction = const Duration(milliseconds: 500) - offset;
-        final targetPos = correct ? animationController.value : targetRelativePosition;
-        final correctedDuration = correct ? duration + correction : duration;
+        final correctedDuration = withinCorrectionWindow ? duration + correction : duration;
+        final from = withinCorrectionWindow ? animationController.value : targetRelativePosition;
 
         animationController.duration = correctedDuration;
-        value.playbackState == PlaybackState.playing
-            ? animationController.forward(from: targetPos)
-            : animationController.value = targetRelativePosition;
-        return true;
-      },
-    );
+        animationController.forward(from: from);
+      } else {
+        // Not playing or never played: stop animation and pin to exact position
+        animationController.stop();
+        animationController.value = targetRelativePosition;
+      }
+      return true;
+    });
 
-    useValueChanged(
-      value.playbackState == PlaybackState.playing,
-      (_, __) =>
-          value.playbackState == PlaybackState.playing ? animationController.forward(from: targetRelativePosition) : animationController.stop(),
-    );
+    // When play/pause state changes
+    useValueChanged(isPlaying, (_, __) {
+      if (!hasDuration) {
+        animationController.stop();
+        animationController.value = 0.0;
+        return true;
+      }
+
+      if (isPlaying && hasEverPlayed.value) {
+        // Start animating from current position only if we've played before
+        animationController.duration = duration;
+        animationController.forward(from: targetRelativePosition);
+      } else {
+        // Stop animating and freeze at current position
+        animationController.stop();
+        animationController.value = targetRelativePosition;
+      }
+      return true;
+    });
 
     return AnimatedBuilder(
       animation: animationController,
+      child: child,
       builder: (context, child) {
-        final millis = animationController.value * duration.inMilliseconds;
+        // Use animated position when playing and has played before, otherwise use frozen position
+        final effectiveMs = (isPlaying && hasEverPlayed.value)
+            ? (animationController.value * durationMs).round() 
+            : frozenPosition.value.inMilliseconds;
+            
         return builder(
           context,
-          Duration(milliseconds: millis.round()),
+          Duration(milliseconds: effectiveMs),
           duration,
           child,
         );
       },
-      child: child,
     );
   }
 }
