@@ -450,44 +450,57 @@ class _ReelsPageState extends State<ReelsPage> {
   @override
   void initState() {
     super.initState();
+    controllers = [
+      BccmPlayerController.empty(),
+      ...videoUrls.map(
+            (e) => BccmPlayerController( MediaItem(
+              url: e,
+              mimeType: 'application/x-mpegURL',
+              metadata: MediaMetadata(title: 'Reel Video'),
+            ),),
+      ),
+      BccmPlayerController.primary,
+    ];
+    for (final controller in controllers) {
+      controller.initialize().then((_) => controller.setMixWithOthers(true));
+    }
+    // controllers = videoUrls.map((url) {
+    //   final controller = BccmPlayerController(
+    //     MediaItem(
+    //       url: url,
+    //       mimeType: 'application/x-mpegURL',
+    //       metadata: MediaMetadata(title: 'Reel Video'),
+    //     ),
+    //     bufferMode: BufferMode.fastStartShortForm
+    //   );
+    //
+    //   controller.initialize().then((_) {
+    //     controller.setMixWithOthers(false);
+    //   });
 
-    controllers = videoUrls.map((url) {
-      final controller = BccmPlayerController(
-        MediaItem(
-          url: url,
-          mimeType: 'application/x-mpegURL',
-          metadata: MediaMetadata(title: 'Reel Video'),
-        ),
-      );
+      // // Listen for play events — pause all others
+      // controller.events.listen((event) {
+      //   if (event == PlaybackState.playing) {
+      //     for (final other in controllers) {
+      //       if (other != controller) {
+      //         other.pause();
+      //       }
+      //     }
+      //   }
+      //   if (event is PlaybackEndedEvent) {
+      //     _pageController.nextPage(duration: const Duration(milliseconds: 200), curve: Curves.bounceIn);
+      //   }
+      // });
 
-      controller.initialize().then((_) {
-        controller.setMixWithOthers(true);
-        controller.pause();
-      });
+      // return controller;
+    // }).toList();
 
-      // Listen for play events — pause all others
-      controller.events.listen((event) {
-        if (event == PlaybackState.playing) {
-          for (final other in controllers) {
-            if (other != controller) {
-              other.pause();
-            }
-          }
-        }
-        if (event is PlaybackEndedEvent) {
-          _pageController.nextPage(duration: const Duration(milliseconds: 200), curve: Curves.bounceIn);
-        }
-      });
-
-      return controller;
-    }).toList();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (controllers.isNotEmpty) {
-        controllers[0].play();
-        controllers[0].setPrimary();
-      }
-    });
+    // WidgetsBinding.instance.addPostFrameCallback((_) {
+    //   if (controllers.isNotEmpty) {
+    //     controllers[0].play();
+    //     controllers[0].setPrimary();
+    //   }
+    // });
   }
 
   @override
@@ -500,10 +513,9 @@ class _ReelsPageState extends State<ReelsPage> {
   }
 
   void _onPageChanged(int index) {
+    controllers[index].play();
     for (int i = 0; i < controllers.length; i++) {
       if (i == index) {
-        controllers[i].play();
-        controllers[i].setPrimary();
       } else {
         controllers[i].pause();
       }
@@ -515,7 +527,6 @@ class _ReelsPageState extends State<ReelsPage> {
     return Scaffold(
       body: PageView.builder(
           controller: _pageController,
-          allowImplicitScrolling: true,
           scrollDirection: Axis.vertical,
           itemCount: controllers.length,
           onPageChanged: _onPageChanged,
@@ -532,19 +543,7 @@ class _ReelsPageState extends State<ReelsPage> {
                     //   _pageController.nextPage(duration: const Duration(milliseconds: 200), curve: Curves.bounceIn);
                     //
                     // }, // Let gestures pass through
-                    child: BccmPlayerView(
-                      key: ValueKey('player surface-view:$index'),
-                      controllers[index],
-                      config: BccmPlayerViewConfig(
-                        videoFit: BoxFit.cover,
-                        controlsConfig: BccmPlayerControlsConfig(
-                          // customBuilder: (context) => const MyControls(),
-                        ),
-                        pipOnLeave: false,
-                        allowSystemGestures: true,
-                        useSurfaceView: true,
-                      ),
-                    ),
+                    child: BccmPlayerView(controllers[index]),
                   ),
                   Positioned(
                     top: 40,

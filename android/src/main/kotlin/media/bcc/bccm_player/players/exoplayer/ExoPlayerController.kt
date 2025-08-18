@@ -28,6 +28,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheKeyFactory
 import kotlinx.coroutines.launch
 import media.bcc.bccm_player.BccmPlayerPluginSingleton
 import media.bcc.bccm_player.Downloader
@@ -53,20 +55,48 @@ class ExoPlayerController(
         .setTrackSelector(trackSelector)
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setVideoScalingMode(VIDEO_SCALING_MODE_SCALE_TO_FIT)
-        .setMediaSourceFactory(
-            DefaultMediaSourceFactory(context).setDataSourceFactory(
-                CacheDataSource.Factory()
-                    .setCache(Downloader.getCache(context))
-                    .setUpstreamDataSourceFactory(DefaultHttpDataSource.Factory())
-                    .setCacheWriteDataSinkFactory(null)
-            )
-        )
+        .setMediaSourceFactory(buildMediaSourceFactory()) // << use the new factory
         .setLoadControl(getLoadControlForBufferMode(bufferMode))
         .build()
+
 
     override val player: ForwardingPlayer
     override var currentPlayerViewController: BccmPlayerViewController? = null
     private var textLanguagesThatShouldBeSelected: Array<String>? = null
+
+
+    private fun buildCachingDataSourceFactory(): CacheDataSource.Factory {
+        // Upstream HTTP
+        val http = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+
+        // Use the same Cache instance your Downloader provides
+        val cache = Downloader.getCache(context)
+
+        // Optional but recommended: stable cache keys
+        val cacheKeyFactory = CacheKeyFactory { dataSpec ->
+            // Prefer an explicit key if provided on the MediaItem, else fall back to uri
+            dataSpec.key ?: dataSpec.uri.toString()
+        }
+
+        // Write sink (fragment files ~10MB to avoid giant files)
+        val writeSink = CacheDataSink.Factory()
+            .setCache(cache)
+            .setFragmentSize(10L * 1024 * 1024) // 10 MB
+
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(http)
+            .setCacheWriteDataSinkFactory(writeSink)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setCacheKeyFactory(cacheKeyFactory)
+    }
+
+    private fun buildMediaSourceFactory(): DefaultMediaSourceFactory {
+        // One factory is enough; it will create HLS or Progressive sources internally based on the URL
+        return DefaultMediaSourceFactory(buildCachingDataSourceFactory())
+    }
+
 
     private var _currentPlayerView: PlayerView? = null
     private var currentPlayerView: PlayerView?
