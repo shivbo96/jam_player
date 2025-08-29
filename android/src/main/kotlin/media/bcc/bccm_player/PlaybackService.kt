@@ -1,5 +1,8 @@
 package media.bcc.bccm_player
 
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
@@ -183,14 +186,14 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    // Return a MediaSession to link with the MediaController that is making
-    // this request.
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        mediaSession
-
-    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
-        super.onUpdateNotification(session, true)
-    }
+//    // Return a MediaSession to link with the MediaController that is making
+//    // this request.
+//    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
+//        mediaSession
+//
+//    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+//        super.onUpdateNotification(session, true)
+//    }
 
     override fun onDestroy() {
         Log.d("bccm", "PlaybackService(${this.hashCode()})::onDestroy called")
@@ -210,10 +213,19 @@ class PlaybackService : MediaSessionService() {
         if (intent?.action == null) {
             return this.binder
         }
-        return super.onBind(intent)
-        //return binder;
+//        return super.onBind(intent)
+        return binder;
     }
 
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        super.onUpdateNotification(session, false)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancelAll()
+    }
     inner class LocalBinder : Binder() {
         fun getService(): PlaybackService {
             return this@PlaybackService
